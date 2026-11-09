@@ -188,6 +188,12 @@ final class RepositoryFactoriesTest extends TestCase
     {
         $this->assertInstanceOf(stdClass::class, $row);
 
-        return get_object_vars($row);
+        $values = [];
+        foreach (get_object_vars($row) as $key => $value) {
+            $this->assertIsString($key);
+            $values[$key] = $value;
+        }
+
+        return $values;
     }
 }

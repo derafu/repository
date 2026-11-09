@@ -31,6 +31,7 @@ class RepositoryTest extends TestCase
     /** @return array<string, array{array<array-key, mixed>, array{method: string, args: list<mixed>, expected?: mixed, expectedException?: class-string<Throwable>}}> */
     public static function provideTestCases(): array
     {
+        /** @var array<string, array{data: array<array-key, mixed>, cases: array<string, array{method: string, args: list<mixed>, expected?: mixed, expectedException?: class-string<Throwable>}>}> $tests */
         $tests = require dirname(__DIR__) . '/fixtures/repository.php';
 
         $testCases = [];

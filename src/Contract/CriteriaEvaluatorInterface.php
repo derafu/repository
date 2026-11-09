@@ -39,9 +39,10 @@ interface CriteriaEvaluatorInterface
      *
      * The order and the page of the criteria are not applied.
      *
-     * @param array<array-key, array<array-key, mixed>> $rows Rows to filter.
+     * @template R of array<array-key, mixed>
+     * @param array<array-key, R> $rows Rows to filter.
      * @param Criteria $criteria Criteria that the rows must meet.
-     * @return array<array-key, array<array-key, mixed>>
+     * @return array<array-key, R>
      */
     public function filter(array $rows, Criteria $criteria): array;
 }

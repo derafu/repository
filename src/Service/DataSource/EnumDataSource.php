@@ -15,6 +15,8 @@ namespace Derafu\Repository\Service\DataSource;
 use BackedEnum;
 use Derafu\Repository\Contract\DataSourceInterface;
 use Derafu\Repository\Exception\DataProviderException;
+use Derafu\Value\Exception\ValueException;
+use Derafu\Value\ValueType;
 
 /**
  * Data source that reads data from the cases of a backed enum.
@@ -46,29 +48,20 @@ final class EnumDataSource implements DataSourceInterface
      */
     public function read(): array
     {
-        $this->assertIsBackedEnum();
+        try {
+            $enumClass = ValueType::classString(BackedEnum::class)->parse($this->enumClass);
+        } catch (ValueException $exception) {
+            throw new DataProviderException([
+                '{enum} must be a backed enum to be used as an enum data source.',
+                'enum' => $this->enumClass,
+            ], previous: $exception);
+        }
 
         $data = [];
-        foreach (($this->enumClass)::cases() as $case) {
+        foreach ($enumClass::cases() as $case) {
             $data[$case->value] = $case->name;
         }
 
         return $data;
-    }
-
-    /**
-     * Ensures the configured enum class is a backed enum.
-     *
-     * @return void
-     * @throws DataProviderException
-     */
-    private function assertIsBackedEnum(): void
-    {
-        if (!enum_exists($this->enumClass) || !is_a($this->enumClass, BackedEnum::class, true)) {
-            throw new DataProviderException([
-                '{enum} must be a backed enum to be used as an enum data source.',
-                'enum' => $this->enumClass,
-            ]);
-        }
     }
 }

@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace Derafu\TestsRepository\Fixture\Factory;
 
 use Derafu\Repository\Contract\RepositoryInterface;
+use Derafu\Value\ValueType;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Criteria;
 use InvalidArgumentException;
@@ -65,7 +66,7 @@ final class SqliteRepository implements RepositoryInterface
         $statement = $this->connection->prepare($sql);
         $statement->execute($values);
 
-        return $statement->fetchAll(PDO::FETCH_OBJ);
+        return ValueType::listOf(ValueType::instanceOf(stdClass::class))->parse($statement->fetchAll(PDO::FETCH_OBJ));
     }
 
     public function findOneBy(array $criteria, ?array $orderBy = null): ?object

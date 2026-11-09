@@ -30,6 +30,8 @@ return [
         'El atributo ID "{attribute}" de la entidad enum {entity} debe ser int o string; se recibió {type}.',
 
     // Repositories.
+    'The PHP file "{file}" must return an array or ArrayAccess; {type} given.' =>
+        'El archivo PHP "{file}" debe devolver un arreglo o ArrayAccess; se recibió {type}.',
     'Repository row {key} must be an array; {type} given.' =>
         'La fila {key} del repositorio debe ser un arreglo; se recibió {type}.',
     'In method {class}:find($id) an $id of type {type} was passed and only string and int are allowed.' =>

@@ -22,7 +22,9 @@ use Derafu\Repository\Exception\EntityException;
 use Derafu\Repository\Service\CriteriaEvaluator;
 use Derafu\Support\Factory;
 use Derafu\Translation\Exception\Logic\TranslatableInvalidArgumentException as InvalidArgumentException;
+use Derafu\Value\Exception\TypeMismatchException;
 use Derafu\Value\ValueCaster;
+use Derafu\Value\ValueType;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Criteria;
 use stdClass;
@@ -79,6 +81,8 @@ class Repository implements RepositoryInterface
      * ensured to exist in elements loaded from the repository.
      * @param CriteriaEvaluatorInterface|null $criteriaEvaluator Evaluator of
      * the criteria used by matching().
+     * @throws InvalidArgumentException If a source or row has an invalid type.
+     * @throws TypeMismatchException If a row has non-string field names.
      */
     public function __construct(
         string|array|ArrayAccess|ArrayObject $source,
@@ -99,12 +103,21 @@ class Repository implements RepositoryInterface
      *
      * @param string|array<array-key, mixed>|ArrayAccess<*, *>|ArrayObject<*, *> $source
      * @return void
+     * @throws InvalidArgumentException If a source or row has an invalid type.
+     * @throws TypeMismatchException If a row has non-string field names.
      */
     protected function load(
         string|array|ArrayAccess|ArrayObject $source,
     ): void {
         $data = is_string($source) ? require $source : $source;
         if (!is_array($data)) {
+            if (!$data instanceof ArrayAccess) {
+                throw new InvalidArgumentException([
+                    'The PHP file "{file}" must return an array or ArrayAccess; {type} given.',
+                    'file' => $source,
+                    'type' => get_debug_type($data),
+                ]);
+            }
             $data = $this->rowsFrom($data);
         }
         $data = $this->requireRows($data);
@@ -372,7 +385,7 @@ class Repository implements RepositoryInterface
      *
      * @param array<array-key, mixed> $results Results to order.
      * @param array<array-key, 'ASC'|'DESC'> $orderBy Ordering criteria ['field' => 'ASC|DESC'].
-     * @return array<array-key, array<array-key, mixed>> Ordered results.
+     * @return array<array-key, array<string, mixed>> Ordered results.
      */
     protected function applyOrderBy(array $results, array $orderBy): array
     {
@@ -407,7 +420,7 @@ class Repository implements RepositoryInterface
      * id attribute instead of being hydrated, as enums cannot be instantiated
      * with `new`.
      *
-     * @param array<array-key, mixed> $data Data that will be assigned to the entity.
+     * @param array<string, mixed> $data Data that will be assigned to the entity.
      * @return T Entity instance with loaded data.
      * @throws EntityException If an enum entity cannot be resolved.
      */
@@ -485,7 +498,7 @@ class Repository implements RepositoryInterface
      * Validates rows without changing their keys or values.
      *
      * @param array<array-key, mixed> $rows
-     * @return array<array-key, array<array-key, mixed>>
+     * @return array<array-key, array<string, mixed>>
      */
     private function requireRows(array $rows): array
     {
@@ -498,7 +511,9 @@ class Repository implements RepositoryInterface
     }
 
     /**
-     * @return array<array-key, mixed>
+     * @return array<string, mixed>
+     * @throws InvalidArgumentException If the row is not an array.
+     * @throws TypeMismatchException If the row has non-string field names.
      */
     private function requireRow(mixed $row, int|string $key): array
     {
@@ -510,6 +525,6 @@ class Repository implements RepositoryInterface
             ]);
         }
 
-        return $row;
+        return ValueType::map()->parse($row, path: (string) $key, source: 'repository rows');
     }
 }

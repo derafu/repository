@@ -15,17 +15,20 @@ namespace Derafu\TestsRepository;
 use ArrayAccess;
 use ArrayIterator;
 use ArrayObject;
+use Derafu\Repository\Entity;
 use Derafu\Repository\Exception\EntityException;
 use Derafu\Repository\Repository;
 use Derafu\Repository\Service\CriteriaEvaluator;
 use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
 use Derafu\Translation\Exception\Logic\TranslatableInvalidArgumentException;
 use Derafu\Translation\TranslatorFactory;
+use Derafu\Value\Exception\TypeMismatchException;
 use Doctrine\Common\Collections\Criteria;
 use Doctrine\Common\Collections\Order;
 use Doctrine\Common\Collections\Selectable;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -65,12 +68,16 @@ final class RepositoryRowsTest extends TestCase
         $this->assertSame(['name' => 'Second'], (array) $list->find(1));
     }
 
-    public function testNumericFieldKeysAreNotRejectedOrConvertedDuringLoading(): void
+    /** @param class-string $entityClass */
+    #[TestWith([stdClass::class])]
+    #[TestWith([Entity::class])]
+    public function testNumericFieldKeysAreRejectedDuringLoading(string $entityClass): void
     {
         $row = [0 => 'first field', 3 => null, 'named' => true];
-        $repository = new Repository([9 => $row]);
-        $this->assertSame([9 => $row], $repository->all());
-        $this->assertSame($row, (array) $repository->find(9));
+        $this->expectException(TypeMismatchException::class);
+        $this->expectExceptionMessage('The value at "9" of repository rows must be of type map, array given.');
+
+        new Repository([9 => $row], $entityClass);
     }
 
     public function testATraversableArrayAccessSourceIsLoadedAsRows(): void
@@ -110,6 +117,30 @@ final class RepositoryRowsTest extends TestCase
             $this->assertSame('ArrayAccess must implement Traversable to be convertible.', $exception->getMessage());
             $translator = TranslatorFactory::create('es', resourceProviders: [new RepositoryTranslationResourceProvider()]);
             $this->assertSame('ArrayAccess debe implementar Traversable para ser convertible.', $exception->trans($translator));
+        }
+    }
+
+    #[TestWith(['null.php', 'null'])]
+    #[TestWith(['string.php', 'string'])]
+    #[TestWith(['int.php', 'int'])]
+    #[TestWith(['bool.php', 'bool'])]
+    public function testPhpSourcesWithIncompatibleReturnTypesReportTheFileAndTranslatedError(string $fixture, string $type): void
+    {
+        $file = dirname(__DIR__) . '/fixtures/repository-invalid-sources/' . $fixture;
+
+        try {
+            new Repository($file);
+            $this->fail('A PHP repository source must return rows or ArrayAccess.');
+        } catch (TranslatableInvalidArgumentException $exception) {
+            $this->assertSame(
+                'The PHP file "' . $file . '" must return an array or ArrayAccess; ' . $type . ' given.',
+                $exception->getMessage()
+            );
+            $translator = TranslatorFactory::create('es', resourceProviders: [new RepositoryTranslationResourceProvider()]);
+            $this->assertSame(
+                'El archivo PHP "' . $file . '" debe devolver un arreglo o ArrayAccess; se recibió ' . $type . '.',
+                $exception->trans($translator)
+            );
         }
     }
 
@@ -167,8 +198,14 @@ final class RepositoryRowsTest extends TestCase
             9 => ['name' => 'Third', 'rank' => 1],
         ];
         $repository = new Repository($rows);
-        $names = static fn (array $entities): array => array_map(
-            static fn (stdClass $entity): string => $entity->name,
+        $names = fn (array $entities): array => array_map(
+            function (mixed $entity): string {
+                $this->assertInstanceOf(stdClass::class, $entity);
+                $name = $entity->name;
+                $this->assertIsString($name);
+
+                return $name;
+            },
             $entities
         );
 

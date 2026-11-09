@@ -55,6 +55,7 @@ class RepositoryManagerTest extends TestCase
     /** @return array<string, array{array<string, string>, array{repositoryId?: string, repositoryIds?: list<string>, expectedCounts?: list<int>, expectedEntityClass?: string, expectedRepositoryClass?: string, expectedCount?: int, shouldBeCached?: bool, expectedException?: class-string<Throwable>}}> */
     public static function provideTestCases(): array
     {
+        /** @var array<string, array{sources?: array<string, string>, cases: array<string, array{repositoryId?: string, repositoryIds?: list<string>, expectedCounts?: list<int>, expectedEntityClass?: string, expectedRepositoryClass?: string, expectedCount?: int, shouldBeCached?: bool, expectedException?: class-string<Throwable>}>}> $tests */
         $tests = require dirname(__DIR__) . '/fixtures/repository-manager.php';
 
         $testCases = [];
