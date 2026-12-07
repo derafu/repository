@@ -75,7 +75,7 @@ final class RepositoryRowsTest extends TestCase
     {
         $row = [0 => 'first field', 3 => null, 'named' => true];
         $this->expectException(TypeMismatchException::class);
-        $this->expectExceptionMessage('The value at "9" of repository rows must be of type map, array given.');
+        $this->expectExceptionMessage('The value at "9.0" of repository rows must be of type string key, int given.');
 
         new Repository([9 => $row], $entityClass);
     }
