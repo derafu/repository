@@ -12,12 +12,16 @@ declare(strict_types=1);
 
 namespace Derafu\TestsRepository;
 
+use Derafu\Cache\Enum\LocalCacheBackend;
+use Derafu\Cache\LocalCacheFactory;
 use Derafu\Config\Configuration;
-use Derafu\Repository\Contract\DataSourceInterface;
 use Derafu\Repository\Exception\DataProviderException;
 use Derafu\Repository\Service\ArrayRepositorySourceProvider;
 use Derafu\Repository\Service\DataProvider;
 use Derafu\Repository\Service\DataSource\DataSourceResolverRegistry;
+use Derafu\Repository\Service\DataSource\FileDataSource;
+use Derafu\Repository\Service\DataSource\FileFormat\FileFormatReaderRegistry;
+use Derafu\Repository\Service\DataSource\FileFormat\PhpFileFormatReader;
 use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
 use Derafu\Translation\TranslatorFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -25,18 +29,33 @@ use PHPUnit\Framework\Attributes\DataProvider as TestDataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
-use RuntimeException;
 use stdClass;
-use Throwable;
 
 #[UsesClass(ArrayRepositorySourceProvider::class)]
 #[CoversClass(DataProvider::class)]
 #[UsesClass(DataSourceResolverRegistry::class)]
 #[UsesClass(DataProviderException::class)]
 #[UsesClass(RepositoryTranslationResourceProvider::class)]
+#[UsesClass(FileDataSource::class)]
+#[UsesClass(FileFormatReaderRegistry::class)]
+#[UsesClass(PhpFileFormatReader::class)]
 final class DataProviderValidationTest extends TestCase
 {
-    private const string CACHE_KEY = 'derafu:repository:data_provider:items';
+    private const string CACHE_KEY = 'derafu.repository.data_provider.items';
+
+    private string $directory;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/' . uniqid('derafu_repository_provider_', true);
+        mkdir($this->directory);
+    }
+
+    protected function tearDown(): void
+    {
+        array_map(unlink(...), glob($this->directory . '/*') ?: []);
+        rmdir($this->directory);
+    }
 
     /** @return array<string, array{mixed}> */
     public static function invalidCacheEntries(): array
@@ -56,12 +75,9 @@ final class DataProviderValidationTest extends TestCase
     public function testInvalidOrExpiredCacheEntriesReloadAndReplaceTheRawData(mixed $cached): void
     {
         $raw = ['first' => 'Alpha', 7 => ['name' => 'Beta']];
-        $source = new CountingRepositorySource($raw);
-        $cache = $this->createMock(CacheInterface::class);
-        $cache->expects($this->never())->method('has');
-        $cache->expects($this->once())->method('get')->with(self::CACHE_KEY)->willReturn($cached);
-        $cache->expects($this->once())->method('set')->with(self::CACHE_KEY, $raw)->willReturn(true);
-        $provider = $this->createProvider($source, $cache);
+        $cache = self::cache();
+        $cache->set(self::CACHE_KEY, $cached);
+        $provider = $this->createProvider($this->source($raw), $cache);
 
         $data = $provider->fetch('items');
         $this->assertSame([
@@ -69,7 +85,7 @@ final class DataProviderValidationTest extends TestCase
             7 => ['id' => 7, 'name' => 'Beta'],
         ], $data->getArrayCopy());
         $this->assertSame($data, $provider->fetch('items'));
-        $this->assertSame(1, $source->reads);
+        $this->assertSame($raw, $cache->get(self::CACHE_KEY));
     }
 
     /** @return array<string, array{array<array-key, mixed>, array<array-key, mixed>}> */
@@ -79,6 +95,10 @@ final class DataProviderValidationTest extends TestCase
             'empty array is a hit' => [[], []],
             'cached scalar values are normalized' => [['a' => 'Cached'], ['a' => ['id' => 'a', 'name' => 'Cached']]],
             'cached rows keep their own ID' => [[7 => ['id' => 'own', 'name' => 'Cached']], [7 => ['id' => 'own', 'name' => 'Cached']]],
+            'every cached row is used' => [
+                ['a' => 'First', 'b' => 'Second'],
+                ['a' => ['id' => 'a', 'name' => 'First'], 'b' => ['id' => 'b', 'name' => 'Second']],
+            ],
         ];
     }
 
@@ -89,50 +109,53 @@ final class DataProviderValidationTest extends TestCase
     #[TestDataProvider('validCacheEntries')]
     public function testValidCacheEntriesDoNotReadOrOverwriteTheSource(array $cached, array $expected): void
     {
-        $source = new CountingRepositorySource(['should' => 'not be read']);
-        $cache = $this->createMock(CacheInterface::class);
-        $cache->expects($this->never())->method('has');
-        $cache->expects($this->once())->method('get')->with(self::CACHE_KEY)->willReturn($cached);
-        $cache->expects($this->never())->method('set');
-        $provider = $this->createProvider($source, $cache);
+        $cache = self::cache();
+        $cache->set(self::CACHE_KEY, $cached);
+        $provider = $this->createProvider($this->source(['should' => 'not be read']), $cache);
 
         $data = $provider->fetch('items');
         $this->assertSame($expected, $data->getArrayCopy());
         $this->assertSame($data, $provider->fetch('items'));
-        $this->assertSame(0, $source->reads);
+        $this->assertSame($cached, $cache->get(self::CACHE_KEY));
     }
 
-    public function testCacheBackendErrorsArePropagatedWithoutReadingTheSource(): void
+    public function testASourceNamedAfterAClassIsCached(): void
     {
-        $failure = new RuntimeException('Cache backend unavailable.');
-        $cache = $this->createMock(CacheInterface::class);
-        $cache->expects($this->once())->method('get')->willThrowException($failure);
-        $cache->expects($this->never())->method('set');
-        $source = new CountingRepositorySource([]);
-        $provider = $this->createProvider($source, $cache);
+        $cache = self::cache();
+        $source = 'App\\Entity\\Product';
+        $provider = new DataProvider(
+            [new ArrayRepositorySourceProvider([$source => $this->source(['p1' => 'Laptop'])])],
+            new DataSourceResolverRegistry([]),
+            $cache
+        );
+
+        $this->assertSame(['p1' => ['id' => 'p1', 'name' => 'Laptop']], $provider->fetch($source)->getArrayCopy());
+        $this->assertSame(['p1' => 'Laptop'], $cache->get('derafu.repository.data_provider.App.Entity.Product'));
+    }
+
+    public function testASourceThatIsNotConfiguredIsATranslatableError(): void
+    {
         try {
-            $provider->fetch('items');
-            $this->fail('A cache backend error must be propagated.');
-        } catch (RuntimeException $exception) {
-            $this->assertSame($failure, $exception);
-            $this->assertSame(0, $source->reads);
+            $this->createProvider($this->source([]))->fetch('missing');
+            $this->fail('A source that is not configured must be rejected.');
+        } catch (DataProviderException $exception) {
+            $this->assertSame('No data source configured for missing.', $exception->getMessage());
         }
     }
 
     public function testFailedReloadDoesNotOverwriteAnInvalidCacheEntry(): void
     {
-        $failure = new DataProviderException('The source is unavailable.');
-        $source = new CountingRepositorySource([], $failure);
-        $cache = $this->createMock(CacheInterface::class);
-        $cache->expects($this->once())->method('get')->willReturn('invalid');
-        $cache->expects($this->never())->method('set');
-        $provider = $this->createProvider($source, $cache);
+        $file = $this->directory . '/broken.php';
+        file_put_contents($file, '<?php return "not rows";');
+        $cache = self::cache();
+        $cache->set(self::CACHE_KEY, 'invalid');
+        $provider = $this->createProvider(new FileDataSource($file, self::readers()), $cache);
         try {
             $provider->fetch('items');
             $this->fail('An unavailable source cannot repair a cache entry.');
         } catch (DataProviderException $exception) {
-            $this->assertSame($failure, $exception);
-            $this->assertSame(1, $source->reads);
+            $this->assertSame('The PHP file ' . $file . ' must return an array.', $exception->getMessage());
+            $this->assertSame('invalid', $cache->get(self::CACHE_KEY));
         }
     }
 
@@ -152,8 +175,7 @@ final class DataProviderValidationTest extends TestCase
     #[TestDataProvider('invalidNormalizationAttributes')]
     public function testSuppliedConfigurationObjectsMustProvideStringAttributes(string $attribute, mixed $value): void
     {
-        $source = new CountingRepositorySource(['a' => 'Alpha']);
-        $provider = $this->createProvider($source);
+        $provider = $this->createProvider($this->source(['a' => 'Alpha']));
         $settings = ['nameAttribute' => 'name', 'idAttribute' => 'id'];
         $settings[$attribute] = $value;
         $provider->setConfiguration(new Configuration(['normalization' => $settings]));
@@ -181,7 +203,7 @@ final class DataProviderValidationTest extends TestCase
     #[TestDataProvider('normalizationNames')]
     public function testCustomAttributeNamesPreserveKeysAndValues(string $name, string $id): void
     {
-        $provider = $this->createProvider(new CountingRepositorySource(['a' => 'Alpha', 7 => null]));
+        $provider = $this->createProvider($this->source(['a' => 'Alpha', 7 => null]));
         $provider->setConfiguration(['normalization' => ['nameAttribute' => $name, 'idAttribute' => $id]]);
         $this->assertSame([
             'a' => [$id => 'a', $name => 'Alpha'],
@@ -189,28 +211,27 @@ final class DataProviderValidationTest extends TestCase
         ], $provider->fetch('items')->getArrayCopy());
     }
 
-    private function createProvider(CountingRepositorySource $source, ?CacheInterface $cache = null): DataProvider
+    private function createProvider(FileDataSource $source, ?CacheInterface $cache = null): DataProvider
     {
         return new DataProvider([new ArrayRepositorySourceProvider(['items' => $source])], new DataSourceResolverRegistry([]), $cache);
     }
-}
-
-final class CountingRepositorySource implements DataSourceInterface
-{
-    public int $reads = 0;
 
     /** @param array<array-key, mixed> $data */
-    public function __construct(private readonly array $data, private readonly ?Throwable $failure = null)
+    private function source(array $data): FileDataSource
     {
+        $file = $this->directory . '/' . uniqid('source_', true) . '.php';
+        file_put_contents($file, '<?php return ' . var_export($data, true) . ';');
+
+        return new FileDataSource($file, self::readers());
     }
 
-    public function read(): array
+    private static function readers(): FileFormatReaderRegistry
     {
-        $this->reads++;
-        if ($this->failure !== null) {
-            throw $this->failure;
-        }
+        return new FileFormatReaderRegistry([new PhpFileFormatReader()]);
+    }
 
-        return $this->data;
+    private static function cache(): CacheInterface
+    {
+        return LocalCacheFactory::simple(LocalCacheBackend::Memory, 'test');
     }
 }

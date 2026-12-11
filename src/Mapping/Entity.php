@@ -19,7 +19,6 @@ class Entity
 {
     public function __construct(
         public readonly string|null $repositoryClass = null,
-        public readonly bool $readOnly = false,
     ) {
     }
 }

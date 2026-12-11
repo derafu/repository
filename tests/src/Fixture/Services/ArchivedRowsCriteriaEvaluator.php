@@ -15,23 +15,26 @@ namespace Derafu\TestsRepository\Fixture\Services;
 use Derafu\Repository\Contract\CriteriaEvaluatorInterface;
 use Doctrine\Common\Collections\Criteria;
 
-final class RecordingCriteriaEvaluator implements CriteriaEvaluatorInterface
+/**
+ * Evaluator that leaves out the archived rows and evaluates the criteria over
+ * the rest with another evaluator.
+ */
+final class ArchivedRowsCriteriaEvaluator implements CriteriaEvaluatorInterface
 {
-    public int $filterCalls = 0;
-
-    public function __construct(private readonly CriteriaEvaluatorInterface $inner)
+    public function __construct(private readonly CriteriaEvaluatorInterface $evaluator)
     {
     }
 
     public function fields(Criteria $criteria): array
     {
-        return $this->inner->fields($criteria);
+        return $this->evaluator->fields($criteria);
     }
 
     public function filter(array $rows, Criteria $criteria): array
     {
-        ++$this->filterCalls;
-
-        return $this->inner->filter($rows, $criteria);
+        return $this->evaluator->filter(
+            array_filter($rows, static fn (array $row): bool => ($row['archived'] ?? false) !== true),
+            $criteria
+        );
     }
 }

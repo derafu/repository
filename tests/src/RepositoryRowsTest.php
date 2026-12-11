@@ -20,6 +20,8 @@ use Derafu\Repository\Exception\EntityException;
 use Derafu\Repository\Repository;
 use Derafu\Repository\Service\CriteriaEvaluator;
 use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
+use Derafu\TestsRepository\Fixture\CustomizedRepository;
+use Derafu\TestsRepository\Fixture\Services\ArchivedRowsCriteriaEvaluator;
 use Derafu\Translation\Exception\Logic\TranslatableInvalidArgumentException;
 use Derafu\Translation\TranslatorFactory;
 use Derafu\Value\Exception\TypeMismatchException;
@@ -252,6 +254,97 @@ final class RepositoryRowsTest extends TestCase
         $this->assertSame([0, 1], $matching->getKeys());
         $this->assertSame([3, 2], $ids($matching->toArray()));
         $this->assertSame($ids($matching->toArray()), $ids($repository->findByCriteria($criteria)));
+    }
+
+    public function testMatchingTakesTheRowsFromTheFirstResultUpToTheMaximum(): void
+    {
+        $repository = new Repository(['a' => ['id' => 'a'], 'b' => ['id' => 'b'], 'c' => ['id' => 'c']]);
+        $ids = static fn (Criteria $criteria): array => array_map(
+            static fn (mixed $entity): mixed => $entity instanceof stdClass ? $entity->id : null,
+            $repository->findByCriteria($criteria)
+        );
+
+        $this->assertSame(['a', 'b'], $ids(Criteria::create()->setMaxResults(2)));
+        $this->assertSame(['b'], $ids(Criteria::create()->setFirstResult(1)->setMaxResults(1)));
+        $this->assertSame([], $ids(Criteria::create()->setMaxResults(0)));
+    }
+
+    public function testMatchingRejectsANegativeFirstResultOrMaximum(): void
+    {
+        $repository = new Repository(['a' => ['id' => 'a']]);
+
+        foreach ([
+            'Offset cannot be negative.' => Criteria::create()->setFirstResult(-1),
+            'Limit cannot be negative.' => Criteria::create()->setMaxResults(-1),
+        ] as $message => $criteria) {
+            try {
+                $repository->matching($criteria);
+                $this->fail('A negative first result or maximum must be rejected.');
+            } catch (TranslatableInvalidArgumentException $exception) {
+                $this->assertSame($message, $exception->getMessage());
+            }
+        }
+    }
+
+    public function testNullIsSmallerThanEveryValueWhenSorting(): void
+    {
+        $repository = new Repository([
+            'null' => ['v' => null],
+            'zero' => ['v' => 0],
+            'one' => ['v' => 1],
+        ]);
+
+        $values = static fn (array $entities): array => array_map(
+            static fn (mixed $entity): mixed => $entity instanceof stdClass ? $entity->v : 'not an entity',
+            $entities
+        );
+        $this->assertSame([null, 0, 1], $values($repository->findBy([], ['v' => 'ASC'])));
+        $this->assertSame([1, 0, null], $values($repository->findBy([], ['v' => 'DESC'])));
+
+        $last = new Repository(['a' => ['v' => 0], 'b' => ['v' => 0], 'c' => ['v' => null]]);
+        $this->assertSame([null, 0, 0], $values($last->findBy([], ['v' => 'ASC'])));
+    }
+
+    public function testRowsThatTieKeepTheirOrder(): void
+    {
+        $rows = [];
+        foreach (range(1, 40) as $id) {
+            $rows[$id] = ['id' => $id, 'group' => $id % 2, 'note' => $id % 2 === 1 ? null : 'x'];
+        }
+        $repository = new Repository($rows);
+        $ids = static fn (array $entities): array => array_map(
+            static fn (mixed $entity): mixed => $entity instanceof stdClass ? $entity->id : null,
+            $entities
+        );
+
+        $this->assertSame([...range(2, 40, 2), ...range(1, 39, 2)], $ids($repository->findBy([], ['group' => 'ASC'])));
+        // Null ties with null.
+        $this->assertSame([...range(1, 39, 2), ...range(2, 40, 2)], $ids($repository->findBy([], ['note' => 'ASC'])));
+    }
+
+    public function testMatchingUsesTheEvaluatorThatIsGiven(): void
+    {
+        $rows = ['a' => ['id' => 'a'], 'b' => ['id' => 'b', 'archived' => true]];
+        $repository = new Repository($rows, null, null, new ArchivedRowsCriteriaEvaluator(new CriteriaEvaluator()));
+
+        $found = $repository->findByCriteria(Criteria::create());
+        $this->assertCount(1, $found);
+        $this->assertInstanceOf(stdClass::class, $found[0]);
+        $this->assertSame('a', $found[0]->id);
+    }
+
+    public function testASubclassCanChangeHowRowsAreLoadedMatchedOrderedAndTurnedIntoEntities(): void
+    {
+        $repository = new CustomizedRepository([
+            'a' => ['id' => 'a', 'n' => 2],
+            'b' => ['id' => 'b', 'n' => 1, 'archived' => true],
+            'c' => ['id' => 'c', 'n' => 3, 'pinned' => true],
+        ]);
+
+        $this->assertSame(['id' => 'a', 'n' => 2, 'status' => 'active'], $repository->all()['a']);
+        $found = $repository->findBy([], ['n' => 'ASC']);
+        $this->assertSame(['c', 'a'], array_map(static fn (stdClass $entity): mixed => $entity->id, $found));
+        $this->assertTrue($found[0]->customized);
     }
 
     public function testAMissingEntityClassIsRejectedOnlyWhenAnEntityIsCreated(): void

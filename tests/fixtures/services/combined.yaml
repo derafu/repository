@@ -36,7 +36,6 @@ services:
         tags:
             - { name: derafu_repository.repository_factory, repository: live }
 
-    Derafu\TestsRepository\Fixture\Services\RecordingCriteriaEvaluator:
+    Derafu\TestsRepository\Fixture\Services\ArchivedRowsCriteriaEvaluator:
         decorates: Derafu\Repository\Contract\CriteriaEvaluatorInterface
         arguments: ['@.inner']
-        public: true

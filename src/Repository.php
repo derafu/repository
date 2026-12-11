@@ -249,6 +249,16 @@ class Repository implements RepositoryInterface
      */
     public function matching(Criteria $criteria): ArrayCollection
     {
+        $offset = $criteria->getFirstResult() ?? 0;
+        if ($offset < 0) {
+            throw new InvalidArgumentException('Offset cannot be negative.');
+        }
+
+        $limit = $criteria->getMaxResults();
+        if ($limit !== null && $limit < 0) {
+            throw new InvalidArgumentException('Limit cannot be negative.');
+        }
+
         // A field with dots reads inside a row, so its first part is the field
         // of the repository, unless a field has that very name.
         $this->requireFields(array_map(
@@ -272,10 +282,7 @@ class Repository implements RepositoryInterface
         }
 
         // A maximum of zero results is none, as in a database.
-        $limit = $criteria->getMaxResults();
-        $rows = $limit === 0
-            ? []
-            : array_slice($rows, max(0, $criteria->getFirstResult() ?? 0), $limit);
+        $rows = $limit === 0 ? [] : array_slice($rows, $offset, $limit);
 
         return new ArrayCollection(array_values(array_map($this->createEntity(...), $rows)));
     }

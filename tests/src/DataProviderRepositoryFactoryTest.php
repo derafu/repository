@@ -12,16 +12,21 @@ declare(strict_types=1);
 
 namespace Derafu\TestsRepository;
 
-use ArrayObject;
 use Derafu\Config\Configuration;
 use Derafu\Config\Contract\ConfigurationInterface;
-use Derafu\Repository\Contract\DataProviderInterface;
 use Derafu\Repository\Entity;
 use Derafu\Repository\Exception\ManagerException;
 use Derafu\Repository\Factory\DataProviderRepositoryFactory;
 use Derafu\Repository\Mapping as DEM;
 use Derafu\Repository\Repository;
+use Derafu\Repository\Service\ArrayRepositorySourceProvider;
 use Derafu\Repository\Service\CriteriaEvaluator;
+use Derafu\Repository\Service\DataProvider;
+use Derafu\Repository\Service\DataSource\DataSourceResolverRegistry;
+use Derafu\Repository\Service\DataSource\FileDataSource;
+use Derafu\Repository\Service\DataSource\FileDataSourceResolver;
+use Derafu\Repository\Service\DataSource\FileFormat\FileFormatReaderRegistry;
+use Derafu\Repository\Service\DataSource\FileFormat\PhpFileFormatReader;
 use Derafu\Repository\Service\RepositoryManager;
 use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
 use Derafu\TestsRepository\Fixture\Factory\AbstractRepository;
@@ -32,7 +37,7 @@ use Derafu\TestsRepository\Fixture\Factory\Entity\Mapped;
 use Derafu\TestsRepository\Fixture\Factory\MappedRepository;
 use Derafu\Translation\TranslatorFactory;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DataProvider as TestDataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use stdClass;
@@ -44,6 +49,13 @@ use stdClass;
 #[CoversClass(DEM\Entity::class)]
 #[UsesClass(RepositoryManager::class)]
 #[UsesClass(RepositoryTranslationResourceProvider::class)]
+#[UsesClass(ArrayRepositorySourceProvider::class)]
+#[UsesClass(DataProvider::class)]
+#[UsesClass(DataSourceResolverRegistry::class)]
+#[UsesClass(FileDataSource::class)]
+#[UsesClass(FileDataSourceResolver::class)]
+#[UsesClass(FileFormatReaderRegistry::class)]
+#[UsesClass(PhpFileFormatReader::class)]
 final class DataProviderRepositoryFactoryTest extends TestCase
 {
     /** @return array<string, array{string, class-string<Entity>, class-string<Repository<object>>}> */
@@ -62,7 +74,7 @@ final class DataProviderRepositoryFactoryTest extends TestCase
      * @param class-string<Entity> $entityClass
      * @param class-string<Repository<object>> $repositoryClass
      */
-    #[DataProvider('mappings')]
+    #[TestDataProvider('mappings')]
     public function testMappingsAndNormalizationKeepExistingEntitiesAndRows(string $id, string $entityClass, string $repositoryClass): void
     {
         $provider = $this->provider($id);
@@ -105,20 +117,26 @@ final class DataProviderRepositoryFactoryTest extends TestCase
     }
 
     /** @param array<array-key, mixed> $settings */
-    #[DataProvider('invalidConfigurations')]
+    #[TestDataProvider('invalidConfigurations')]
     public function testInvalidConfigurationIsRejectedBeforeFetchingRows(array $settings, string $id, string $message): void
     {
-        $provider = $this->createMock(DataProviderInterface::class);
-        $provider->expects($this->never())->method('fetch');
+        // The provider can not read any source: if the factory asked it for
+        // the rows, the error would be another one.
+        $provider = new DataProvider([new ArrayRepositorySourceProvider(['catalog' => '/missing/catalog.php'])], new DataSourceResolverRegistry([]));
         $factory = new DataProviderRepositoryFactory($provider, new CriteriaEvaluator(), $this->configuration($settings));
         $this->expectException(ManagerException::class);
         $this->expectExceptionMessage($message);
         $factory->create($id);
     }
 
-    public function testInvalidIdAttributeFromAnotherProviderIsRejectedAndTranslated(): void
+    public function testAnIdAttributeThatIsNotAStringIsRejectedAndTranslated(): void
     {
-        $factory = new DataProviderRepositoryFactory($this->provider('catalog', null), new CriteriaEvaluator(), $this->configuration());
+        // The rows were loaded with a valid configuration, and the one that
+        // the factory reads afterwards has no string ID attribute.
+        $provider = $this->provider('catalog');
+        $provider->fetch('catalog');
+        $provider->setConfiguration(new Configuration(['normalization' => ['idAttribute' => null]]));
+        $factory = new DataProviderRepositoryFactory($provider, new CriteriaEvaluator(), $this->configuration());
         try {
             $factory->create('catalog');
             $this->fail('An invalid ID attribute must be rejected.');
@@ -134,7 +152,7 @@ final class DataProviderRepositoryFactoryTest extends TestCase
         $factory = new DataProviderRepositoryFactory($this->provider('catalog', ''), new CriteriaEvaluator(), $this->configuration());
         $repository = $factory->create('catalog');
         $this->assertInstanceOf(Repository::class, $repository);
-        $this->assertSame(['A' => ['code' => 'A', 'name' => 'Alpha']], $repository->all());
+        $this->assertSame(['A' => ['' => 'A', 'code' => 'A', 'name' => 'Alpha']], $repository->all());
     }
 
     /** @param array<array-key, mixed> $settings */
@@ -148,15 +166,13 @@ final class DataProviderRepositoryFactoryTest extends TestCase
         ], $settings));
     }
 
-    private function provider(string $id, ?string $idAttribute = 'code'): DataProviderInterface
+    private function provider(string $id, string $idAttribute = 'code'): DataProvider
     {
-        $provider = $this->createMock(DataProviderInterface::class);
-        $provider->expects($this->once())->method('fetch')->with($id)->willReturn(
-            new ArrayObject(['A' => ['code' => 'A', 'name' => 'Alpha']])
+        $provider = new DataProvider(
+            [new ArrayRepositorySourceProvider([$id => dirname(__DIR__) . '/fixtures/catalog.php'])],
+            new DataSourceResolverRegistry([new FileDataSourceResolver(new FileFormatReaderRegistry([new PhpFileFormatReader()]))])
         );
-        $provider->method('getConfiguration')->willReturn(new Configuration([
-            'normalization' => ['idAttribute' => $idAttribute],
-        ]));
+        $provider->setConfiguration(['normalization' => ['idAttribute' => $idAttribute]]);
 
         return $provider;
     }

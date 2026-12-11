@@ -38,7 +38,6 @@ use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
 use Derafu\TestsRepository\Fixture\Factory\Entity\DefaultMapped;
 use Derafu\TestsRepository\Fixture\Factory\MappedRepository;
 use Derafu\TestsRepository\Fixture\Factory\SqliteRepository;
-use Derafu\TestsRepository\Fixture\Services\RecordingCriteriaEvaluator;
 use Derafu\TestsRepository\Fixture\Services\RepositoryTestKernel;
 use Doctrine\Common\Collections\Criteria;
 use PDO;
@@ -165,12 +164,11 @@ final class ServicesTest extends TestCase
     {
         $manager = $this->services('combined')->get(RepositoryManagerInterface::class);
         self::assertInstanceOf(RepositoryManagerInterface::class, $manager);
-        $evaluator = $this->kernel->getContainer()->get(RecordingCriteriaEvaluator::class);
-        self::assertInstanceOf(RecordingCriteriaEvaluator::class, $evaluator);
-        self::assertSame(0, $evaluator->filterCalls);
+        // The archived row also matches, but the configured evaluator leaves it out.
         $matches = $manager->getRepository('core')->findByCriteria(Criteria::create()->where(Criteria::expr()->eq('glosa', 'Core item')));
         self::assertCount(1, $matches);
-        self::assertGreaterThan(0, $evaluator->filterCalls);
+        self::assertInstanceOf(DefaultMapped::class, $matches[0]);
+        self::assertSame('A', $matches[0]->getAttribute('codigo'));
     }
 
     public function testDuplicateSourcesAreRejectedAndTheExceptionIsTranslatable(): void

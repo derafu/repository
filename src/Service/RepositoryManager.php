@@ -56,7 +56,7 @@ class RepositoryManager implements RepositoryManagerInterface
             } catch (ManagerException $e) {
                 throw $e;
             } catch (Exception $e) {
-                throw new ManagerException(['{message}', 'message' => $e->getMessage()]);
+                throw new ManagerException(['{message}', 'message' => $e->getMessage()], 0, $e);
             }
         }
 

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace Derafu\TestsRepository;
 
+use ArrayIterator;
 use ArrayObject;
 use Derafu\Repository\Contract\DataSourceInterface;
 use Derafu\Repository\Contract\FileFormatReaderInterface;
@@ -93,6 +94,27 @@ class DataSourceTest extends TestCase
         $this->expectException(DataProviderException::class);
 
         (new FileDataSource($dir . '/unsupported.txt', new FileFormatReaderRegistry([new PhpFileFormatReader(), new JsonFileFormatReader(), new YamlFileFormatReader()])))->read();
+    }
+
+    public function testTheExtensionOfTheFileIsReadInAnyCase(): void
+    {
+        $file = sys_get_temp_dir() . '/' . uniqid('derafu_repository_', true) . '.JSON';
+        copy(dirname(__DIR__) . '/fixtures/file-formats/valid.json', $file);
+        try {
+            $source = new FileDataSource($file, new FileFormatReaderRegistry([new JsonFileFormatReader()]));
+            $this->assertSame(self::EXPECTED_DATA, $source->read());
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function testRegistriesAcceptAnIterableThatIsNotAnArray(): void
+    {
+        $readers = new FileFormatReaderRegistry(new ArrayIterator([new PhpFileFormatReader()]));
+        $resolvers = new DataSourceResolverRegistry(new ArrayIterator([new FileDataSourceResolver($readers)]));
+        $file = dirname(__DIR__) . '/fixtures/file-formats/valid.php';
+
+        $this->assertSame(self::EXPECTED_DATA, $resolvers->getResolver($file)->resolve($file)->read());
     }
 
     public function testFileFormatReaderRegistryAcceptsAnExplicitListOfReaders(): void

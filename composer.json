@@ -27,6 +27,7 @@
     "require": {
         "php": "^8.5",
         "derafu/array": "dev-main",
+        "derafu/cache": "dev-main",
         "derafu/config": "dev-main",
         "derafu/support": "dev-main",
         "derafu/translation": "dev-main",
@@ -45,7 +46,8 @@
         "doctrine/dbal": "^4.6",
         "symfony/dependency-injection": "^8.2",
         "symfony/config": "^8.2",
-        "derafu/kernel": "dev-main"
+        "derafu/kernel": "dev-main",
+        "infection/infection": "^0.35.15"
     },
     "suggest": {
         "nikic/php-parser": "Required by the tests of the messages of the package (Derafu\\Translation\\Lint reads the code)."
@@ -57,8 +59,14 @@
         "phpcs": "vendor/bin/php-cs-fixer fix -v --dry-run --diff --config=php-cs-fixer.php",
         "phpstan": "vendor/bin/phpstan analyse --configuration=phpstan.neon --memory-limit=1G",
         "phpstan-export": "vendor/bin/phpstan analyse --configuration=phpstan.neon --level 10 --generate-baseline",
+        "infection": "INFECTION_ALLOW_XDEBUG=1 XDEBUG_MODE=coverage vendor/bin/infection --threads=max --no-progress --with-uncovered",
         "build": "npm run build"
     },
     "minimum-stability": "dev",
-    "prefer-stable": true
+    "prefer-stable": true,
+    "config": {
+        "allow-plugins": {
+            "infection/extension-installer": true
+        }
+    }
 }

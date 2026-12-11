@@ -14,6 +14,7 @@ namespace Derafu\Repository\Service;
 
 use ArrayObject;
 use Derafu\Array\ArrayTable;
+use Derafu\Cache\CacheKey;
 use Derafu\Config\Trait\ConfigurableTrait;
 use Derafu\Repository\Contract\DataProviderInterface;
 use Derafu\Repository\Contract\DataSourceInterface;
@@ -290,6 +291,6 @@ class DataProvider implements DataProviderInterface
      */
     private function createCacheKey(string $source): string
     {
-        return 'derafu:repository:data_provider:' . $source;
+        return (new CacheKey())->build('derafu.repository.data_provider', $source);
     }
 }

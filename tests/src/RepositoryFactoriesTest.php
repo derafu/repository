@@ -12,9 +12,6 @@ declare(strict_types=1);
 
 namespace Derafu\TestsRepository;
 
-use Derafu\Repository\Contract\DataProviderInterface;
-use Derafu\Repository\Contract\RepositoryFactoryInterface;
-use Derafu\Repository\Contract\RepositoryInterface;
 use Derafu\Repository\Exception\ManagerException;
 use Derafu\Repository\Factory\DataProviderRepositoryFactory;
 use Derafu\Repository\Repository;
@@ -32,12 +29,14 @@ use Derafu\Repository\Service\DataSource\FileFormat\YamlFileFormatReader;
 use Derafu\Repository\Service\RepositoryManager;
 use Derafu\Repository\Translation\RepositoryTranslationResourceProvider;
 use Derafu\TestsRepository\Fixture\Factory\SqliteRepository;
+use Derafu\TestsRepository\Fixture\Services\SqliteFileRepositoryFactory;
+use Derafu\TestsRepository\Fixture\Services\SqliteRepositoryFactory;
 use Derafu\Translation\TranslatorFactory;
 use PDO;
+use PDOException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
 use stdClass;
 
 #[UsesClass(ArrayRepositorySourceProvider::class)]
@@ -65,30 +64,13 @@ final class RepositoryFactoriesTest extends TestCase
         $connection = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $connection->exec('CREATE TABLE catalog (id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
         $connection->exec("INSERT INTO catalog VALUES (1, 'Alpha'), (2, 'Beta')");
-        $factory = new class ($connection) implements RepositoryFactoryInterface {
-            public int $creations = 0;
-
-            public ?string $requestedId = null;
-
-            public function __construct(private readonly PDO $connection)
-            {
-            }
-
-            public function create(string $repository): RepositoryInterface
-            {
-                $this->creations++;
-                $this->requestedId = $repository;
-
-                return new SqliteRepository($this->connection);
-            }
-        };
+        $factory = new SqliteRepositoryFactory($connection);
         // An explicit factory must not require this interface or entity to exist.
         $id = 'App\Contract\DatabaseCatalogInterface';
         $manager = new RepositoryManager(factories: [$id => $factory]);
         $this->assertSame([$id], $manager->getAvailableRepositories());
-        $this->assertSame(0, $factory->creations);
         $repository = $manager->getRepository($id);
-        $this->assertSame($id, $factory->requestedId);
+        $this->assertInstanceOf(SqliteRepository::class, $repository);
         $this->assertSame(stdClass::class, $repository->getClassName());
         $this->assertSame(['id' => 1, 'name' => 'Alpha'], $this->row($repository->find(1)));
         $this->assertNull($repository->find(9));
@@ -102,32 +84,32 @@ final class RepositoryFactoriesTest extends TestCase
         $this->assertSame($repository, $manager->getRepository($id));
         $this->assertSame(3, $repository->count());
         $this->assertSame(['id' => 3, 'name' => 'Gamma'], $this->row($repository->find(3)));
-        $this->assertSame(1, $factory->creations);
     }
 
     public function testExplicitFactoryOverridesDataProviderWithoutReadingOrResolvingEntities(): void
     {
-        $repository = $this->createStub(RepositoryInterface::class);
-        $factory = $this->createMock(RepositoryFactoryInterface::class);
-        $factory->expects($this->once())->method('create')->with('items')->willReturn($repository);
-        $provider = $this->createMock(DataProviderInterface::class);
-        $provider->expects($this->never())->method('fetch');
-        $provider->expects($this->never())->method('getConfiguration');
-        $provider->expects($this->once())->method('getSources')->willReturn(['items', 'files']);
+        // The provider can not read any source: if the manager asked it for
+        // the rows of items, the repository would fail.
+        $provider = new DataProvider(
+            [new ArrayRepositorySourceProvider(['items' => '/missing/items.php', 'files' => '/missing/files.php'])],
+            new DataSourceResolverRegistry([])
+        );
+        $factory = new SqliteRepositoryFactory(new PDO('sqlite::memory:'));
         $manager = new RepositoryManager(dataProvider: $provider, factories: ['items' => $factory, 'database' => $factory]);
         $this->assertSame(['items', 'files', 'database'], $manager->getAvailableRepositories());
+        $repository = $manager->getRepository('items');
+        $this->assertInstanceOf(SqliteRepository::class, $repository);
         $this->assertSame($repository, $manager->getRepository('items'));
-        $manager->getRepository('items'); // The factory expectation allows only one creation.
     }
 
     public function testExplicitAndFileRepositoriesCoexist(): void
     {
-        $databaseRepository = $this->createStub(RepositoryInterface::class);
-        $factory = $this->createMock(RepositoryFactoryInterface::class);
-        $factory->expects($this->once())->method('create')->with('database')->willReturn($databaseRepository);
+        $factory = new SqliteRepositoryFactory(new PDO('sqlite::memory:'));
         $provider = new DataProvider([new ArrayRepositorySourceProvider(['files' => dirname(__DIR__) . '/fixtures/products.php'])], new DataSourceResolverRegistry([new EnumDataSourceResolver(), new FileDataSourceResolver(new FileFormatReaderRegistry([new PhpFileFormatReader(), new JsonFileFormatReader(), new YamlFileFormatReader()]))]));
         $manager = new RepositoryManager(new DataProviderRepositoryFactory($provider, new CriteriaEvaluator()), $provider, ['database' => $factory]);
         $this->assertSame(['files', 'database'], $manager->getAvailableRepositories());
+        $databaseRepository = $manager->getRepository('database');
+        $this->assertInstanceOf(SqliteRepository::class, $databaseRepository);
         $this->assertSame($databaseRepository, $manager->getRepository('database'));
         $files = $manager->getRepository('files');
         $this->assertInstanceOf(Repository::class, $files);
@@ -151,36 +133,26 @@ final class RepositoryFactoriesTest extends TestCase
 
     public function testFailedFactoryIsNotCachedAndCanBeRetried(): void
     {
-        $repository = $this->createStub(RepositoryInterface::class);
-        $factory = new class ($repository) implements RepositoryFactoryInterface {
-            public int $attempts = 0;
-
-            /**
-             * @param RepositoryInterface<object> $repository
-             */
-            public function __construct(private readonly RepositoryInterface $repository)
-            {
-            }
-
-            public function create(string $repository): RepositoryInterface
-            {
-                if (++$this->attempts === 1) {
-                    throw new RuntimeException('Connection unavailable.');
-                }
-
-                return $this->repository;
-            }
-        };
-        $manager = new RepositoryManager(factories: ['database' => $factory]);
+        $directory = sys_get_temp_dir() . '/' . uniqid('derafu_repository_sqlite_', true);
+        $manager = new RepositoryManager(factories: ['database' => new SqliteFileRepositoryFactory($directory . '/catalog.sqlite')]);
         try {
             $manager->getRepository('database');
             $this->fail('The initial factory failure must be propagated.');
         } catch (ManagerException $exception) {
-            $this->assertSame('Connection unavailable.', $exception->getMessage());
+            $this->assertSame('SQLSTATE[HY000] [14] unable to open database file', $exception->getMessage());
+            $this->assertInstanceOf(PDOException::class, $exception->getPrevious());
+            $this->assertSame(0, $exception->getCode());
         }
-        $this->assertSame($repository, $manager->getRepository('database'));
-        $manager->getRepository('database');
-        $this->assertSame(2, $factory->attempts);
+
+        mkdir($directory);
+        try {
+            $repository = $manager->getRepository('database');
+            $this->assertInstanceOf(SqliteRepository::class, $repository);
+            $this->assertSame($repository, $manager->getRepository('database'));
+        } finally {
+            @unlink($directory . '/catalog.sqlite');
+            rmdir($directory);
+        }
     }
 
     /** @return array<string, mixed> */

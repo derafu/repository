@@ -96,7 +96,37 @@ final class CriteriaEvaluatorTest extends TestCase
             'or' => [$e->orX($e->eq('n', 1), $e->eq('s', null)), [1, 3, 4, 5]],
             'or with an unknown answer is not true' => [$e->orX($e->eq('n', 99), $e->gt('n', 3)), [4]],
             'not leaves out the unknown' => [$e->not($e->eq('n', 1)), [2, 4]],
+            'and of three true conditions' => [$e->andX($e->gte('n', 1), $e->lte('n', 2), $e->neq('s', 'x')), [1, 2]],
+            'not of a false and' => [$e->not($e->andX($e->eq('n', 1), $e->eq('n', 2))), [1, 2, 4]],
+            'not of a false or' => [$e->not($e->orX($e->eq('n', 99), $e->eq('n', 98))), [1, 2, 4]],
+            'not of a false or of three conditions' => [$e->not($e->orX($e->eq('n', 99), $e->eq('n', 98), $e->eq('n', 97))), [1, 2, 4]],
+            'not of an unknown or' => [$e->not($e->orX($e->eq('n', 99), $e->eq('s', 'zzz'))), [1, 2]],
+            'not in an empty list' => [$e->not($e->in('n', [])), [1, 2, 3, 4, 5]],
+            'not contains a null value is never true' => [$e->not($e->contains('s', null)), []],
+            'not contains leaves out a null field' => [$e->not($e->contains('s', 'al')), [2]],
+            'not memberOf leaves out a null field' => [$e->not($e->memberOf('tags', 'x')), [2]],
+            'in a single value' => [new Comparison('n', Comparison::IN, 1), [1]],
+            'notIn a single value' => [new Comparison('n', Comparison::NIN, 1), [2, 4]],
         ];
+    }
+
+    public function testNeqNullKeepsTheValuesThatAreNotNull(): void
+    {
+        $rows = [['v' => 0], ['v' => ''], ['v' => false], ['v' => null], []];
+        $criteria = Criteria::create()->where(Criteria::expr()->neq('v', null));
+
+        $this->assertSame([0, 1, 2], array_keys((new CriteriaEvaluator())->filter($rows, $criteria)));
+    }
+
+    public function testTextOperatorsIgnoreTheCaseOfAsciiLetters(): void
+    {
+        $rows = [['name' => 'Ana'], ['name' => 'Bea']];
+        $e = Criteria::expr();
+        $evaluator = new CriteriaEvaluator();
+
+        $this->assertSame([0], array_keys($evaluator->filter($rows, Criteria::create()->where($e->contains('name', 'aN')))));
+        $this->assertSame([0], array_keys($evaluator->filter($rows, Criteria::create()->where($e->startsWith('name', 'AN')))));
+        $this->assertSame([0], array_keys($evaluator->filter($rows, Criteria::create()->where($e->endsWith('name', 'nA')))));
     }
 
     public function testWithoutConditionsAllTheRowsMeetTheCriteria(): void
